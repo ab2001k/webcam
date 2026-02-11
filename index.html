@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>My Python Face App</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f0f0f0; }
+        canvas { border: 5px solid #333; border-radius: 10px; margin-top: 20px; }
+        #video { display: none; } /* Hide the raw webcam feed */
+    </style>
+</head>
+<body>
+
+    <h1>Python Face Filter App</h1>
+    <p>Look into the camera!</p>
+
+    <video id="video" width="640" height="480" autoplay playsinline></video>
+    
+    <canvas id="canvas" width="640" height="480"></canvas>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const context = canvas.getContext('2d');
+
+        // --- 1. Start Webcam (Fixed Logic) ---
+        navigator.mediaDevices.enumerateDevices()
+            .then(devices => {
+                // Look for a device with "Iriun" in the name
+                const iriun = devices.find(device => device.label.includes("Iriun"));
+                
+                // If found, use specific ID. Otherwise, just ask for any video.
+                const constraints = {
+                    video: iriun ? { deviceId: { exact: iriun.deviceId } } : true
+                };
+                
+                return navigator.mediaDevices.getUserMedia(constraints);
+            })
+            .then(stream => {
+                video.srcObject = stream;
+                // Only start the processing loop once the video is actually ready
+                video.onloadedmetadata = () => processLoop();
+            })
+            .catch(err => {
+                console.error("Camera Error:", err);
+                alert("Could not start camera: " + err.message);
+            });
+
+        // --- 2. The Loop: Send Frame -> Get Result -> Draw ---
+        async function processLoop() {
+            // Draw current video frame to canvas
+            context.drawImage(video, 0, 0, 640, 480);
+            
+            // Convert canvas to JPG base64 string
+            // Quality 0.7 is a good balance for speed vs quality
+            let imageData = canvas.toDataURL('image/jpeg', 0.7); 
+
+            try {
+                // Send to Python
+                let response = await fetch('/process_frame', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ image: imageData })
+                });
+
+                let data = await response.json();
+                
+                // If Python sent back an image, draw it
+                if (data.image) {
+                    let img = new Image();
+                    img.onload = () => {
+                        context.drawImage(img, 0, 0, 640, 480);
+                        // Request next frame only after drawing this one
+                        requestAnimationFrame(processLoop);
+                    };
+                    img.src = data.image;
+                } else {
+                    requestAnimationFrame(processLoop);
+                }
+            } catch (err) {
+                console.error("Error sending frame:", err);
+                // Retry after a small delay if server fails
+                setTimeout(() => requestAnimationFrame(processLoop), 1000);
+            }
+        }
+    </script>
+</body>
+</html>
